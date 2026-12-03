@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyCloud, cloudValues, validCloudValue } from "../shared/cloud";
-import { restoreState } from "./model";
+import { isWithinWatchedRange, restoreState } from "./model";
 
 describe("クラウド状態の統合", () => {
   it("同じIDを重複させず、別IDを追加し、削除済みだけを除く", () => {
@@ -73,5 +73,29 @@ describe("クラウド状態の統合", () => {
     expect(validCloudValue("setting/resumePlaybackPosition", '"true"')).toBe(
       false,
     );
+  });
+
+  it("既存のチャンネル視聴時刻を送信し、別端末からはチャンネルごとに新しい値を取り込む", () => {
+    const first = `UC${"a".repeat(22)}`;
+    const second = `UC${"b".repeat(22)}`;
+    const state = restoreState(JSON.stringify({ watchedChannelAt: { [first]: 2000 } }));
+    const values = cloudValues(state, "12345678-1234-4123-8123-123456789abc");
+    const row = (id: string, value: number) => ({ key: `channel-watch/${id}`, value: String(value), revision: 1, updatedAt: 5000 });
+    expect(values[`channel-watch/${first}`]).toBe("2000");
+    expect(applyCloud(state, [row(first, 1000), row(second, 500)], true).watchedChannelAt)
+      .toEqual({ [first]: 2000, [second]: 500 });
+    expect(applyCloud(state, [row(first, 3000)], false).watchedChannelAt[first]).toBe(3000);
+  });
+
+  it("視聴済みの基準は既存の絞り込みとは独立して同期し、境界を含める", () => {
+    const state = restoreState(JSON.stringify({ settings: { watchedMaxPercent: 50 } }));
+    const video = { durationSeconds: 100 };
+    expect(state.settings.markWatchedPercent).toBe(95);
+    expect(isWithinWatchedRange(video, 94, state.settings.markWatchedPercent)).toBe(false);
+    expect(isWithinWatchedRange(video, 95, state.settings.markWatchedPercent)).toBe(true);
+    const updated = applyCloud(state, [{ key: "setting/markWatchedPercent", value: "80", revision: 1, updatedAt: 5000 }], false);
+    expect(updated.settings.markWatchedPercent).toBe(80);
+    expect(updated.settings.watchedMaxPercent).toBe(50);
+    expect(validCloudValue("setting/markWatchedPercent", "0")).toBe(false);
   });
 });

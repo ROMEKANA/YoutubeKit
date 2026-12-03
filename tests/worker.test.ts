@@ -110,6 +110,35 @@ describe("クラウド同期API", () => {
     const oldValues = await oldRead.json<{ entries: { key: string; value: string }[] }>();
     expect(oldValues.entries.find((entry) => entry.key === key)?.value).toBe("30");
   });
+  it("チャンネルごとに新しい視聴時刻を採用し、未対応版には新しい項目を返さない", async () => {
+    await authenticated();
+    const key = `channel-watch/${channelA}`;
+    const settingKey = "setting/markWatchedPercent";
+    const path = "/api/cloud/state?positionTimes=1&watchState=1";
+    async function send(time: number, base: number) {
+      const response = await post(path, { changes: [{ key, value: String(time), base }] });
+      expect(response.status, await response.clone().text()).toBe(200);
+      return (await response.json<{ entries: { value: string; revision: number }[] }>()).entries[0];
+    }
+    expect(await send(2000, 0)).toMatchObject({ value: "2000", revision: 1 });
+    expect(await send(1000, 1)).toMatchObject({ value: "2000", revision: 1 });
+    expect(await send(3000, 0)).toMatchObject({ value: "3000", revision: 2 });
+    expect(await send(3000, 0)).toMatchObject({ value: "3000", revision: 2 });
+    expect((await post(path, { changes: [{ key, value: "null", base: 2 }] })).status).toBe(400);
+    expect((await post(path, { changes: [{ key: settingKey, value: "85", base: 0 }] })).status).toBe(200);
+
+    const cookie = { headers: { Cookie: sessionCookie } };
+    const current = await (await mf.dispatchFetch(`${origin}${path}`, cookie))
+      .json<{ entries: { key: string; value: string }[] }>();
+    expect(current.entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key, value: "3000" }),
+      expect.objectContaining({ key: settingKey, value: "85" }),
+    ]));
+    const older = await (await mf.dispatchFetch(`${origin}/api/cloud/state?positionTimes=1`, cookie))
+      .json<{ entries: { key: string }[] }>();
+    expect(older.entries.map((entry) => entry.key)).not.toContain(key);
+    expect(older.entries.map((entry) => entry.key)).not.toContain(settingKey);
+  });
   it("バックアップを再送しても増やさず、削除前の内容を復元用に返す", async () => {
     await authenticated();
     const snapshot = restoreState(JSON.stringify({ savedQueues: [queue] }));

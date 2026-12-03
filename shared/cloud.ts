@@ -24,8 +24,10 @@ const localSettings = new Set([
   "channelSort",
   "theaterBrightness",
 ]);
+const channelIdPattern = /^UC[\w-]{22}$/;
 export const equal = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
+export const isChannelWatch = (key: string) => key.startsWith("channel-watch/");
 
 // 旧形式の秒数には記録時刻が無いため、比較では記録時刻付きの位置を優先する。
 export function cloudPosition(value: unknown): { seconds: number; recordedAt: number } | null {
@@ -51,6 +53,9 @@ export function cloudValues(
   for (const [id, seconds] of Object.entries(state.playbackPositions)) {
     const recordedAt = state.playbackPositionRecordedAt[id];
     values[`position/${id}`] = JSON.stringify(recordedAt > 0 ? { seconds, recordedAt } : seconds);
+  }
+  for (const [id, time] of Object.entries(state.watchedChannelAt)) {
+    if (channelIdPattern.test(id)) values[`channel-watch/${id}`] = JSON.stringify(time);
   }
   for (const [key, value] of Object.entries(state.settings)) {
     if (!localSettings.has(key))
@@ -93,6 +98,8 @@ export function validCloudValue(key: string, value: string): boolean {
       return /^[\w-]{11}$/.test(id) && typeof data === "boolean";
     if (kind === "position")
       return /^[\w-]{11}$/.test(id) && cloudPosition(data) !== null;
+    if (kind === "channel-watch")
+      return channelIdPattern.test(id) && Number.isSafeInteger(data) && data > 0;
     if (kind === "setting") {
       if (!Object.hasOwn(defaultSettings, id) || localSettings.has(id))
         return false;
@@ -129,6 +136,7 @@ export function applyCloud(
     hiddenAt: { ...state.hiddenAt },
     playbackPositions: { ...state.playbackPositions },
     playbackPositionRecordedAt: { ...state.playbackPositionRecordedAt },
+    watchedChannelAt: { ...state.watchedChannelAt },
   };
   const queues = new Map(state.savedQueues.map((queue) => [queue.id, queue]));
   for (const entry of entries) {
@@ -151,6 +159,8 @@ export function applyCloud(
       if (!position || position.recordedAt < (next.playbackPositionRecordedAt[id] ?? 0)) continue;
       next.playbackPositions[id] = position.seconds;
       if (position.recordedAt > 0) next.playbackPositionRecordedAt[id] = position.recordedAt;
+    } else if (kind === "channel-watch") {
+      next.watchedChannelAt[id] = Math.max(next.watchedChannelAt[id] ?? 0, value);
     } else if (kind === "setting") Object.assign(next.settings, { [id]: value });
   }
   next.savedQueues = [...queues.values()];

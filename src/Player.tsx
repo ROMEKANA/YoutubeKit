@@ -251,6 +251,7 @@ export function Player({
   function samplePlaybackProgress(
     instance: YT.Player,
     positionSeconds?: number,
+    leaving = false,
   ) {
     const current = instance.getPlaylistIndex();
     const video = videosRef.current[current];
@@ -258,8 +259,10 @@ export function Player({
     const recordedAt = Date.now();
     if (!video || current !== lastPlayingIndex.current ||
         video.id !== resumeCheckedVideoId.current || loadingEdit.current || timestampSample.current !== null ||
+        (leaving && loadedVideoId(instance.getVideoUrl()) !== video.id) ||
         !canSamplePlaybackPosition(
-          seconds, recordedAt, sampleAfter.current, pendingRestoreSeconds.current, lastPlaybackSample.current === null,
+          seconds, recordedAt, leaving ? 0 : sampleAfter.current, pendingRestoreSeconds.current,
+          !leaving && lastPlaybackSample.current === null,
         ))
       return null;
     pendingRestoreSeconds.current = null;
@@ -435,9 +438,13 @@ export function Player({
         requestedIndex.current = null;
         const instance = player.current;
         if (instance) {
-          persistCurrentPlayback(instance);
+          // 再生直後でも現在の動画を確認して保存する。切替・シーク中は最後に確認した位置を使う。
+          const sample = samplePlaybackProgress(instance, undefined, true) ?? lastPlaybackSample.current;
+          if (sample) persistPlaybackSample(sample);
           instance.pauseVideo();
         }
+        clearTimestampSample();
+        lastPlaybackSample.current = null;
         resumeCheckedVideoId.current = null;
         setResumeNotice("");
         setPlaying(false);

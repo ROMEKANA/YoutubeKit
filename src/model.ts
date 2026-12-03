@@ -26,6 +26,7 @@ export interface Settings {
   playbackSaveIntervalSeconds: number;
   resumePlaybackPosition: boolean;
   restartNearEndSeconds: number;
+  markWatchedPercent: number;
   watchedMinPercent: number;
   watchedMaxPercent: number;
 }
@@ -71,6 +72,7 @@ export const defaultSettings: Settings = {
   playbackSaveIntervalSeconds: 5,
   resumePlaybackPosition: true,
   restartNearEndSeconds: 10,
+  markWatchedPercent: 95,
   watchedMinPercent: 0,
   watchedMaxPercent: 100,
 };
@@ -269,6 +271,7 @@ export function restoreState(raw: string | null): SavedState {
         restartNearEndSeconds: [0, 5, 10, 15, 30].includes(settings.restartNearEndSeconds)
           ? settings.restartNearEndSeconds
           : 10,
+        markWatchedPercent: number(settings.markWatchedPercent, defaultSettings.markWatchedPercent, 100),
       },
     };
   } catch {

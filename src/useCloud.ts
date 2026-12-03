@@ -12,6 +12,7 @@ import {
   cloudValues,
   cloudPosition,
   equal,
+  isChannelWatch,
   type CloudChange,
   type CloudEntry,
 } from "../shared/cloud";
@@ -144,6 +145,13 @@ export function useCloud(
         }
         meta.initialized = true;
       }
+      // 更新前から端末にある視聴履歴も、クラウドで未確認の新しい分を送信する。
+      for (const [key, value] of Object.entries(runtime.current.seen)) {
+        if (!isChannelWatch(key)) continue;
+        const row = meta.rows[key];
+        if (Number(value) > Math.max(Number(row?.value ?? 0), Number(meta.pending[key]?.value ?? 0)))
+          meta.pending[key] = { key, value, base: row?.revision ?? 0 };
+      }
       persist();
       setReady(true);
     } catch {
@@ -211,7 +219,8 @@ export function useCloud(
       const pending = meta.pending[row.key];
       const submitted = sent[row.key];
       if (pending && submitted && equal(pending, submitted)) {
-        if (row.value !== submitted.value) {
+        // チャンネル履歴は新しい時刻を残すため、古い記録の再送は退避を必要としない。
+        if (row.value !== submitted.value && !isChannelWatch(row.key)) {
           localStorage.setItem(
             `${stateKey}.cloud-conflict.${row.key}`,
             JSON.stringify({ local: submitted, remote: row }),
@@ -255,7 +264,10 @@ export function useCloud(
 
   async function request(path: string, body?: unknown) {
     const url = new URL(`/api/cloud/${path}`, window.location.origin);
-    if (url.pathname === "/api/cloud/state") url.searchParams.set("positionTimes", "1");
+    if (url.pathname === "/api/cloud/state") {
+      url.searchParams.set("positionTimes", "1");
+      url.searchParams.set("watchState", "1");
+    }
     const response = await fetch(url, {
       method: body === undefined ? "GET" : "POST",
       credentials: "same-origin",
@@ -501,7 +513,12 @@ export function useCloud(
           delete restored.playbackPositionRecordedAt[id];
         }
       }
-      const values = cloudValues(restored, meta.device);
+      // 復元前の端末とクラウドにある新しい視聴時刻も残す。
+      for (const [id, time] of Object.entries(latest.current.state.watchedChannelAt)) {
+        restored.watchedChannelAt[id] = Math.max(restored.watchedChannelAt[id] ?? 0, time);
+      }
+      const merged = applyCloud(restored, Object.values(meta.rows).filter((row) => isChannelWatch(row.key)), false);
+      const values = cloudValues(merged, meta.device);
       meta.pending = {};
       for (const key of new Set([
         ...Object.keys(meta.rows),
@@ -520,7 +537,7 @@ export function useCloud(
       runtime.current.seen = values;
       persist();
       urgent.current = true;
-      setState(restored);
+      setState(merged);
       setDirty((n) => n + 1);
       setStatus("バックアップを復元しました。変更は次の同期で送信します。");
     } catch {

@@ -2,6 +2,7 @@ import { requireSession, type WorkerContext } from "./auth";
 import { AppError } from "./errors";
 import {
   cloudPosition,
+  isChannelWatch,
   validCloudValue,
   type CloudChange,
   type CloudEntry,
@@ -16,8 +17,11 @@ function invalid(): never {
   );
 }
 
-// 旧版への応答では従来の秒数形式を保ち、記録時刻は新しいクライアントへ返す。
-function formatPositions(c: WorkerContext, rows: CloudEntry[]): CloudEntry[] {
+// 旧版のバックアップ復元が未対応の項目を書き戻さないよう、新しい項目は対応版にだけ返す。
+function formatCloudEntries(c: WorkerContext, rows: CloudEntry[]): CloudEntry[] {
+  if (c.req.query("watchState") !== "1") {
+    rows = rows.filter((row) => !isChannelWatch(row.key) && row.key !== "setting/markWatchedPercent");
+  }
   if (c.req.query("positionTimes") === "1") return rows;
   return rows.map((row) => {
     if (!row.key.startsWith("position/") || !row.value.startsWith("{")) return row;
@@ -36,12 +40,12 @@ export async function readCloud(c: WorkerContext): Promise<Response> {
     .bind(session.sub, after)
     .all<CloudEntry>();
   return c.json({
-    entries: formatPositions(c, rows.results.slice(0, 200)),
+    entries: formatCloudEntries(c, rows.results.slice(0, 200)),
     next: rows.results.length > 200 ? rows.results[199].key : null,
   });
 }
 
-// 再生位置は記録時刻で、ほかの項目は版番号で競合を判定する。
+// 再生位置とチャンネルの視聴履歴は記録時刻で、ほかの項目は版番号で競合を判定する。
 export async function writeCloud(c: WorkerContext): Promise<Response> {
   const session = await requireSession(c, true);
   const input = await c.req.json().catch(() => invalid());
@@ -63,6 +67,8 @@ export async function writeCloud(c: WorkerContext): Promise<Response> {
       const sample = cloudPosition(JSON.parse(change.value));
       if (!sample) invalid();
       change.value = JSON.stringify(sample.recordedAt ? sample : sample.seconds);
+    } else if (isChannelWatch(change.key)) {
+      change.value = String(JSON.parse(change.value));
     }
     keys.add(change.key);
   }
@@ -75,6 +81,8 @@ export async function writeCloud(c: WorkerContext): Promise<Response> {
        SELECT ?, ?, ?, 1, ? WHERE ? = 0 OR EXISTS (SELECT 1 FROM cloud_entries WHERE sub = ? AND key = ?)
        ON CONFLICT(sub, key) DO UPDATE SET value = excluded.value, revision = cloud_entries.revision + 1, updated_at = excluded.updated_at
        WHERE (CASE
+         WHEN cloud_entries.key LIKE 'channel-watch/%'
+           THEN json_extract(excluded.value, '$') > json_extract(cloud_entries.value, '$')
          WHEN cloud_entries.key LIKE 'position/%' AND json_type(excluded.value) = 'object'
            THEN json_type(cloud_entries.value) != 'object'
              OR json_extract(excluded.value, '$.recordedAt') > json_extract(cloud_entries.value, '$.recordedAt')
@@ -106,7 +114,7 @@ export async function writeCloud(c: WorkerContext): Promise<Response> {
       )
     : [];
   const entries = results.flatMap((result) => result.results);
-  return c.json({ entries: formatPositions(c, entries) });
+  return c.json({ entries: formatCloudEntries(c, entries) });
 }
 
 // 各ブラウザの同期前の状態を一日一世代保存し、直近30世代を保持する。

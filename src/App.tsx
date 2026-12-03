@@ -16,6 +16,7 @@ import {
   createVideoFilter,
   durationOptions,
   getVideoFilters,
+  isWithinWatchedRange,
   watchedPercentOptions,
   formatDuration,
   formatPublishedAt,
@@ -243,10 +244,16 @@ function CatalogApp({
   const canPlay =
     saved.queue.length > 0 && playableQueue.length === saved.queue.length;
   const channels = catalog.channels;
-  const orderedChannels = useMemo(() => [...channels].sort((a, b) =>
-    (channelTimes.get(b.id) ?? 0) - (channelTimes.get(a.id) ?? 0) ||
-    channelNameOrder.compare(a.title, b.title) || a.id.localeCompare(b.id),
-  ), [channels, channelTimes]);
+  const orderedChannels = useMemo(() => {
+    const channelTime = (id: string) => settings.channelSort === "watched"
+      ? saved.watchedChannelAt[id] ?? 0
+      : channelTimes.get(id) ?? 0;
+    return [...channels].sort((a, b) =>
+      channelTime(b.id) - channelTime(a.id) || channelNameOrder.compare(a.title, b.title) || a.id.localeCompare(b.id),
+    );
+  }, [channels, channelTimes, settings.channelSort, saved.watchedChannelAt]);
+  const menuVideoWatched = !!menuVideo && menuVideo.durationSeconds > 0 &&
+    isWithinWatchedRange(menuVideo, saved.playbackPositions[menuVideo.id], settings.markWatchedPercent);
   const filters = useMemo(() => getVideoFilters(settings, saved.hidden), [settings, saved.hidden]);
   const filterPositions = filters.watchedMinPercent > 0 || filters.watchedMaxPercent < 100
     ? saved.playbackPositions
@@ -458,24 +465,33 @@ function CatalogApp({
     const watchedAt = Date.now();
     setSaved((state) => ({
       ...state,
-      watchedChannelAt: { ...state.watchedChannelAt, [video.channelId]: watchedAt },
+      watchedChannelAt: { ...state.watchedChannelAt, [video.channelId]: Math.max(state.watchedChannelAt[video.channelId] ?? 0, watchedAt) },
       resumeVideoId: session && !session.single ? video.id : state.resumeVideoId,
     }));
   }
 
-  // 視聴済みの目印を付けても、キューを再開する動画は変えない。
-  function markVideoWatched(video: Video) {
+  // 視聴済みへの変更はチャンネル履歴にも記録し、未視聴への変更は動画の位置をゼロで同期する。
+  function setVideoWatched(video: Video, watched: boolean) {
     if (video.durationSeconds <= 0) return;
-    const position = Math.max(0, Math.floor(video.durationSeconds) - 1);
+    const position = watched ? Math.max(
+      Math.floor(video.durationSeconds) - 1,
+      Math.ceil(video.durationSeconds * settings.markWatchedPercent / 100),
+    ) : 0;
+    // 短い動画や100%設定でも、視聴済みにした直後にメニューを切り替えられる位置を記録する。
     const watchedAt = Date.now();
     setSaved((state) => ({
       ...state,
       playbackPositions: { ...state.playbackPositions, [video.id]: position },
-      playbackPositionRecordedAt: { ...state.playbackPositionRecordedAt, [video.id]: watchedAt },
-      watchedChannelAt: { ...state.watchedChannelAt, [video.channelId]: watchedAt },
+      playbackPositionRecordedAt: {
+        ...state.playbackPositionRecordedAt,
+        [video.id]: Math.max(watchedAt, (state.playbackPositionRecordedAt[video.id] ?? 0) + 1),
+      },
+      watchedChannelAt: watched
+        ? { ...state.watchedChannelAt, [video.channelId]: Math.max(state.watchedChannelAt[video.channelId] ?? 0, watchedAt) }
+        : state.watchedChannelAt,
     }));
     setMenuVideo(null);
-    setToast("視聴済みとしてマークしました");
+    setToast(watched ? "視聴済みとしてマークしました" : "未視聴にしました");
   }
 
   function clearQueue() {
@@ -514,18 +530,14 @@ function CatalogApp({
     }));
   }
 
-  // 開いた時点の絞り込みと履歴で順位を決め、モードを切り替えたときに再計算する。
+  // 最新動画の順位は、一覧を開いた時点の絞り込みで計算する。
   function sortChannels(mode: ChannelSort) {
     channelSortRequest.current?.abort();
     setChannelSortLoading(false);
     setChannelSortError("");
-    if (mode === "watched") {
-      setChannelTimes(new Map(Object.entries(saved.watchedChannelAt)));
-      return;
-    }
     const times = new Map<string, number>();
     setChannelTimes(times);
-    if (mode === "name") return;
+    if (mode !== "latest") return;
     if (catalog.isDemo) {
       addLatestChannelTimes(times, videos, createVideoFilter(filters, filterPositions));
       return;
@@ -641,6 +653,7 @@ function CatalogApp({
   }
 
   function endPlayback() {
+    // 一覧へ切り替える前に、再生中のプレーヤーから最後の位置を受け取る。
     playerHandle.current?.endSession();
     setTheater(false);
     setSession(null);
@@ -648,11 +661,9 @@ function CatalogApp({
 
   // ロゴから一覧の初期位置へ戻し、保存キューや表示設定は維持する。
   function returnToCatalogHome() {
-    if (session) playerHandle.current?.endSession();
-    setTheater(false);
+    if (session) endPlayback();
     setPanel(null);
     setMenuVideo(null);
-    setSession(null);
     setChannelId("all");
     setLimit(settings.initialCount);
     window.scrollTo({ top: 0 });
@@ -1752,6 +1763,11 @@ function CatalogApp({
                 ))}
               </select>
             </label>
+            <label className="setting-row">
+              <span>視聴済みとみなす割合 <output>{settings.markWatchedPercent}%</output></span>
+              <input type="range" min="1" max="100" step="1" value={settings.markWatchedPercent}
+                onChange={(event) => updateSettings({ markWatchedPercent: Number(event.target.value) })} />
+            </label>
             <p className="panel-note" hidden>
               再生位置の記録と最後に再生した動画IDの保存は常に有効です。オフにすると保存位置を使わず最初から再生します。本家YouTubeの視聴位置とは同期しません。
             </p>
@@ -2007,9 +2023,9 @@ function CatalogApp({
                 </button>
               </>
             )}
-            <button disabled={menuVideo.durationSeconds <= 0} onClick={() => markVideoWatched(menuVideo)}>
-              <Icon name="check" />
-              視聴済みとしてマーク
+            <button disabled={menuVideo.durationSeconds <= 0} onClick={() => setVideoWatched(menuVideo, !menuVideoWatched)}>
+              <Icon name={menuVideoWatched ? "close" : "check"} />
+              {menuVideoWatched ? "未視聴にする" : "視聴済みとしてマーク"}
             </button>
             <button onClick={() => setVideoHidden(menuVideo.id, !saved.hidden.includes(menuVideo.id))}>
               <Icon name="eye" />
