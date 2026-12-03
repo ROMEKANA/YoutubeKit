@@ -32,7 +32,11 @@ interface JobRow {
   expires_at: number;
 }
 const maxAge = 30 * 86400;
-const routineUploadBatchSize = 5;
+const routineUploadBatchSize = 6;
+// YouTubeへの最大36リクエストに抑え、Workerのサブリクエスト上限にDB処理の余裕を残す。
+const routineUploadBatchesPerStep = 3;
+// 端末の60秒タイムアウトに余裕を残すため、追加の組を開始する時間を制限する。
+const routineUploadStepWindowMs = 12_000;
 const recoverableChannelErrors = new Set([
   "YOUTUBE_ITEM_FAILED",
   "YOUTUBE_UNAVAILABLE",
@@ -236,7 +240,7 @@ export async function startSync(c: WorkerContext): Promise<Response> {
   return c.json(summary(created));
 }
 
-// 1回につき登録1ページ、チャンネル情報50件、または動画一覧1ページだけ進める。
+// 通常更新の新着確認は、1回のリクエストで複数チャンネル分を進める。
 export async function stepSync(c: WorkerContext): Promise<Response> {
   const session = await requireSession(c, true);
   const body = await requestBody(c);
@@ -319,7 +323,34 @@ export async function stepSync(c: WorkerContext): Promise<Response> {
       state.videosUpdated += videos.length;
     };
 
-    // 通常更新では新着確認を5チャンネルずつ並行し、端末とWorker間の往復回数を減らす。
+    // 処理済みの組は保存し、次の組を続ける間は同じリースを保持する。
+    const saveStepProgress = async (releaseLease: boolean) => {
+      const release = releaseLease ? ", lease_token = NULL, lease_until = 0" : "";
+      writes.push(
+        c.env.DB.prepare(
+          `UPDATE sync_jobs SET state_json = ?, access_token_cipher = ?, updated_at = ?${release}
+          WHERE sub = ? AND job_id = ? AND lease_token = ? AND lease_until > ?`,
+        ).bind(
+          JSON.stringify(state),
+          state.phase === "done" ? null : acquired.access_token_cipher,
+          now(),
+          session.sub,
+          acquired.job_id,
+          lease,
+          now(),
+        ),
+      );
+      const results = await c.env.DB.batch(writes);
+      requireCondition(
+        results[results.length - 1].meta.changes === 1,
+        "SYNC_LEASE_LOST",
+        "同期を別の処理が引き継ぎました。更新を再試行してください。",
+        409,
+      );
+      writes.length = 0;
+    };
+
+    // Workerの同時接続上限に合わせ、最大6チャンネルの先頭ページを並行して確認する。
     const processRoutineUploadBatch = async (): Promise<boolean> => {
       if (state.full || state.pageToken) return false;
       const candidateIds = state.channelIds.slice(
@@ -525,7 +556,21 @@ export async function stepSync(c: WorkerContext): Promise<Response> {
         state.channelIndex = 0;
       }
     } else if (state.phase === "uploads") {
-      if (!(await processRoutineUploadBatch())) {
+      const nextBatchDeadline = Date.now() + routineUploadStepWindowMs;
+      if (await processRoutineUploadBatch()) {
+        // 前の組が速く終わったときは、そのまま次の組へ進み、端末との往復を省く。
+        for (let batch = 1; batch < routineUploadBatchesPerStep; batch += 1) {
+          if (
+            state.pageToken ||
+            state.channelIds.length - state.channelIndex < 2 ||
+            Date.now() >= nextBatchDeadline
+          )
+            break;
+          await saveStepProgress(false);
+          if (Date.now() >= nextBatchDeadline || !(await processRoutineUploadBatch()))
+            break;
+        }
+      } else {
         const id = state.channelIds[state.channelIndex];
         const channel = id
           ? await c.env.DB.prepare(
@@ -660,26 +705,7 @@ export async function stepSync(c: WorkerContext): Promise<Response> {
       }
     }
 
-    writes.push(
-      c.env.DB.prepare(
-        "UPDATE sync_jobs SET state_json = ?, access_token_cipher = ?, updated_at = ?, lease_token = NULL, lease_until = 0 WHERE sub = ? AND job_id = ? AND lease_token = ? AND lease_until > ?",
-      ).bind(
-        JSON.stringify(state),
-        state.phase === "done" ? null : acquired.access_token_cipher,
-        now(),
-        session.sub,
-        acquired.job_id,
-        lease,
-        now(),
-      ),
-    );
-    const results = await c.env.DB.batch(writes);
-    requireCondition(
-      results[results.length - 1].meta.changes === 1,
-      "SYNC_LEASE_LOST",
-      "同期を別の処理が引き継ぎました。更新を再試行してください。",
-      409,
-    );
+    await saveStepProgress(true);
     return c.json(summary(acquired, state));
   } finally {
     await c.env.DB.prepare(
