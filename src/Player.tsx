@@ -36,12 +36,13 @@ interface Props {
   onToggleVideoMaximized?: () => void;
   testMode?: boolean;
   diagnosticSizing?: "auto" | "freeze" | "width";
+  diagnosticDimensions?: { width: number; height: number };
   onLayoutDiagnostic?: (event: PlayerLayoutDiagnostic) => void;
   ref?: Ref<PlayerHandle>;
 }
 
 export interface PlayerLayoutDiagnostic {
-  event: "measure" | "setSize";
+  event: "create" | "measure" | "setSize";
   width: number;
   height: number;
   availableHeight?: number;
@@ -78,6 +79,7 @@ export function Player({
   onToggleVideoMaximized,
   testMode = false,
   diagnosticSizing = "auto",
+  diagnosticDimensions,
   onLayoutDiagnostic,
   ref,
 }: Props) {
@@ -89,6 +91,7 @@ export function Player({
   const player = useRef<YT.Player | null>(null);
   const playerSizeReady = useRef(false);
   const playerSize = useRef<{ instance: YT.Player; width: number; height: number } | null>(null);
+  const diagnosticSize = useRef(diagnosticDimensions);
 
   // 外枠と埋め込みの寸法を揃え、サイズ変更後に古い表示寸法が残らないようにする。
   function syncPlayerSize(instance: YT.Player, width: number, height: number) {
@@ -101,7 +104,7 @@ export function Player({
 
   // 表示領域と操作列の実寸から枠とプレーヤーを変更し、同じiframeで再生を続ける。
   useLayoutEffect(() => {
-    if (!active) return;
+    if (!active || diagnosticDimensions) return;
     const section = view.current;
     const shell = host.current;
     const top = toolbar.current;
@@ -157,7 +160,18 @@ export function Player({
       window.removeEventListener("resize", resize);
       window.visualViewport?.removeEventListener("resize", resize);
     };
-  }, [active, videoMaximized, diagnosticSizing]);
+  }, [active, videoMaximized, diagnosticSizing, !!diagnosticDimensions]);
+
+  // 検証用の寸法は生成処理の依存に含めず、表示中の同じプレーヤーに適用する。
+  useLayoutEffect(() => {
+    diagnosticSize.current = diagnosticDimensions;
+    if (!diagnosticDimensions || !host.current) return;
+    const { width, height } = diagnosticDimensions;
+    host.current.style.width = `${width}px`;
+    host.current.style.height = `${height}px`;
+    if (playerSizeReady.current && player.current) syncPlayerSize(player.current, width, height);
+    onLayoutDiagnostic?.({ event: "measure", width, height });
+  }, [diagnosticDimensions]);
   const [editedQueue, setEditedQueue] = useState<{ source: Video[]; videos: Video[] } | null>(null);
   const videos = editedQueue?.source === sourceVideos ? editedQueue.videos : sourceVideos;
   const [index, setIndex] = useState(0);
@@ -519,9 +533,12 @@ export function Player({
               "プレーヤーの準備が完了しませんでした。再接続してください。",
             );
         }, 20000);
-        instance = new api.Player(target, {
+        const dimensions = diagnosticSize.current ?? {
           width: Math.max(200, host.current.clientWidth),
           height: Math.max(200, host.current.clientHeight),
+        };
+        instance = new api.Player(target, {
+          ...dimensions,
           playerVars: {
             playsinline: 1,
             controls: 1,
@@ -532,7 +549,9 @@ export function Player({
               if (disposed) return;
               playerReady = true;
               playerSizeReady.current = true;
-              if (host.current) syncPlayerSize(event.target, Math.max(200, host.current.clientWidth), Math.max(200, host.current.clientHeight));
+              const size = diagnosticSize.current;
+              if (size) syncPlayerSize(event.target, size.width, size.height);
+              else if (host.current) syncPlayerSize(event.target, Math.max(200, host.current.clientWidth), Math.max(200, host.current.clientHeight));
               window.clearTimeout(readyTimer);
               readyTimer = undefined;
               setError("");
@@ -664,6 +683,8 @@ export function Player({
           },
         });
         player.current = instance;
+        if (diagnosticSize.current) playerSize.current = { instance, ...dimensions };
+        onLayoutDiagnostic?.({ event: "create", ...dimensions });
       })
       .catch((reason: unknown) => {
         if (!disposed)
