@@ -67,6 +67,8 @@ describe("クラウド状態の統合", () => {
     const values = cloudValues(state, "12345678-1234-4123-8123-123456789abc");
     expect(values["setting/densityPercent"]).toBeUndefined();
     expect(values["setting/theaterBrightness"]).toBeUndefined();
+    expect(values["setting/landscapeAspectRatio"]).toBeUndefined();
+    expect(validCloudValue("setting/landscapeAspectRatio", "2.2")).toBe(false);
     expect(validCloudValue("position/aqz-KE-bpKQ", "0")).toBe(true);
     expect(validCloudValue("hidden/aqz-KE-bpKQ", "false")).toBe(true);
     expect(validCloudValue("position/aqz-KE-bpKQ", "-1")).toBe(false);

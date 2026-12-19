@@ -190,9 +190,10 @@ small {
   padding-top: env(safe-area-inset-top);
 }
 .header-inner {
+  --header-row-height: 78px;
   max-width: 1100px;
   margin: auto;
-  height: 78px;
+  height: var(--header-row-height);
   display: flex;
   align-items: center;
   gap: 16px;
@@ -1533,7 +1534,7 @@ small {
 }
 @media (max-width: 680px) {
   .header-inner {
-    height: 65px;
+    --header-row-height: 65px;
     padding: 0 13px;
     gap: 5px;
   }
@@ -1742,6 +1743,81 @@ small {
     gap: 0;
   }
 }
+/* 横スクロールの範囲を映像の外枠までにし、再生操作は親の幅に留める。 */
+@media (orientation: landscape) {
+  .app-playing .header-inner {
+    height: 44px;
+    gap: 8px;
+    padding-left: max(12px, env(safe-area-inset-left, 0px));
+    padding-right: max(12px, env(safe-area-inset-right, 0px));
+  }
+  .app-playing .header-inner .brand {
+    gap: 5px;
+    font-size: 16px;
+  }
+  .app-playing .header-inner .brand img {
+    width: 20px;
+    height: 20px;
+  }
+  .app-playing .header-actions .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+  .app-playing :is(.header-channel-menu, .header-refresh) {
+    display: none;
+  }
+  .app-playing .app-player-frame {
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+  }
+  .app-playing .app-player-frame .player-shell iframe {
+    width: inherit;
+    height: inherit;
+  }
+}
+.app-playing .player-viewport {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+.player-preparing > .app-player-frame {
+  display: block;
+}
+
+/* 通常の文書フローから外して、回転後も映像と解除ボタンを画面内に固定する。 */
+html:has(.app-video-maximized),
+body:has(.app-video-maximized) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.app-shell.app-video-maximized {
+  position: fixed;
+  inset: 0;
+  overflow: clip;
+  background: #000;
+}
+.app-video-maximized > .playing-main {
+  padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
+  background: #000;
+}
+.app-video-maximized > .playing-main > :not(.playback-view),
+.app-video-maximized .playback-view > :not(.app-player-frame, .player-viewport) {
+  display: none;
+}
+.app-video-maximized .app-player-frame {
+  display: grid;
+  place-items: center;
+  overflow: clip;
+}
+.app-video-maximized .player-shell {
+  border-radius: 0;
+  background: #000;
+}
+.app-video-maximized .app-player-frame .player-shell iframe {
+  width: inherit;
+  height: inherit;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

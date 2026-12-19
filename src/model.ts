@@ -1,3 +1,5 @@
+import { landscapeAspectRatio, restoreLandscapeAspectRatio } from "./playerLayout";
+
 export interface Video {
   id: string;
   title: string;
@@ -23,6 +25,7 @@ export interface Settings {
   excludeByWatchedRange: boolean;
   excludeHiddenVideos: boolean;
   theaterBrightness: number;
+  landscapeAspectRatio: number;
   playbackSaveIntervalSeconds: number;
   resumePlaybackPosition: boolean;
   restartNearEndSeconds: number;
@@ -69,6 +72,7 @@ export const defaultSettings: Settings = {
   excludeByWatchedRange: true,
   excludeHiddenVideos: true,
   theaterBrightness: 20,
+  landscapeAspectRatio: landscapeAspectRatio.initial,
   playbackSaveIntervalSeconds: 5,
   resumePlaybackPosition: true,
   restartNearEndSeconds: 10,
@@ -257,6 +261,7 @@ export function restoreState(raw: string | null): SavedState {
         excludeByWatchedRange: settings.excludeByWatchedRange !== false,
         excludeHiddenVideos: settings.excludeHiddenVideos !== false,
         theaterBrightness: number0(settings.theaterBrightness, 20, 100),
+        landscapeAspectRatio: restoreLandscapeAspectRatio(settings.landscapeAspectRatio),
         playbackSaveIntervalSeconds:
           typeof settings.playbackSaveIntervalSeconds === "number" &&
           playbackSaveIntervals.includes(

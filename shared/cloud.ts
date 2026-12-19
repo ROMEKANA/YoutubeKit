@@ -23,6 +23,7 @@ const localSettings = new Set([
   "catalogAutoRefreshMinutes",
   "channelSort",
   "theaterBrightness",
+  "landscapeAspectRatio",
 ]);
 const channelIdPattern = /^UC[\w-]{22}$/;
 export const equal = (a: unknown, b: unknown) =>

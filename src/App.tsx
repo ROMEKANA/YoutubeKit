@@ -35,6 +35,7 @@ import { Icon } from "./Icon";
 import { Modal } from "./Modal";
 import { YouTubeConsent, YouTubePrivacyConsent } from "./VideoInteractions";
 import { Player, type PlayerHandle } from "./Player";
+import { landscapeAspectRatio } from "./playerLayout";
 import { TheaterControls } from "./TheaterControls";
 import { addLatestChannelTimes, readLatestChannelTimes, readSavedVideos, useCatalog, type CatalogController } from "./useCatalog";
 import { usePwa, type PwaController } from "./usePwa";
@@ -206,6 +207,7 @@ function CatalogApp({
   // 一覧の操作メニューを開いた時点で、単独再生用の1本を準備する。
   const singleQueue = useMemo(() => menuVideo && panel === null ? [menuVideo] : null, [menuVideo, panel]);
   const [theater, setTheater] = useState(false);
+  const [videoMaximized, setVideoMaximized] = useState(false);
   const [playing, setPlaying] = useState(false);
   const playerHandle = useRef<PlayerHandle>(null);
   const theaterButton = useRef<HTMLButtonElement>(null);
@@ -656,6 +658,7 @@ function CatalogApp({
     // 一覧へ切り替える前に、再生中のプレーヤーから最後の位置を受け取る。
     playerHandle.current?.endSession();
     setTheater(false);
+    setVideoMaximized(false);
     setSession(null);
   }
 
@@ -694,7 +697,7 @@ function CatalogApp({
 
   return (
     <div
-      className={`app-shell ${theater ? "theater-mode" : ""}`}
+      className={`app-shell ${session ? "app-playing" : ""} ${session && videoMaximized ? "app-video-maximized" : ""} ${theater ? "theater-mode" : ""}`}
       style={
         {
           "--theater-brightness": `${settings.theaterBrightness}%`,
@@ -704,7 +707,7 @@ function CatalogApp({
       <header className="header" inert={theater}>
         <div className="header-inner">
           <button
-            className="icon-button"
+            className="icon-button header-channel-menu"
             aria-label="チャンネル一覧"
             onClick={() => {
               setPanel("channels");
@@ -733,7 +736,7 @@ function CatalogApp({
           </span>
           <div className="header-actions">
             <button
-              className={`icon-button ${loading ? "spinning" : ""}`}
+              className={`icon-button header-refresh ${loading ? "spinning" : ""}`}
               aria-label="動画一覧を更新・アプリの新版を確認"
               title={
                 catalog.refreshQueued
@@ -795,23 +798,34 @@ function CatalogApp({
               <Icon name="settings" />
             </button>
             {session && (
-              <button
-                className="icon-button"
-                ref={theaterButton}
-                aria-label="シアターモード"
-                title="シアターモード"
-                onPointerDown={() => { suppressTheaterClick.current = false; }}
-                onClick={() => {
-                  // 解除直後に届くクリックで再突入しない。
-                  if (suppressTheaterClick.current) {
-                    suppressTheaterClick.current = false;
-                    return;
-                  }
-                  setTheater(true);
-                }}
-              >
-                <Icon name="theater" />
-              </button>
+              <>
+                <button
+                  className={`icon-button ${videoMaximized ? "active" : ""}`}
+                  aria-label="動画を最大化"
+                  title={videoMaximized ? "最大化を解除する" : "動画を最大化する"}
+                  aria-pressed={videoMaximized}
+                  onClick={() => setVideoMaximized((value) => !value)}
+                >
+                  <Icon name={videoMaximized ? "shrink" : "expand"} />
+                </button>
+                <button
+                  className="icon-button"
+                  ref={theaterButton}
+                  aria-label="シアターモード"
+                  title="シアターモード"
+                  onPointerDown={() => { suppressTheaterClick.current = false; }}
+                  onClick={() => {
+                    // 解除直後に届くクリックで再突入しない。
+                    if (suppressTheaterClick.current) {
+                      suppressTheaterClick.current = false;
+                      return;
+                    }
+                    setTheater(true);
+                  }}
+                >
+                  <Icon name="theater" />
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -862,6 +876,8 @@ function CatalogApp({
             saveIntervalSeconds={settings.playbackSaveIntervalSeconds}
             resumePlaybackPosition={settings.resumePlaybackPosition}
             restartNearEndSeconds={settings.restartNearEndSeconds}
+            landscapeAspectRatio={settings.landscapeAspectRatio}
+            videoMaximized={videoMaximized}
             onClose={endPlayback}
             onPlayingChange={setPlaying}
             onVideoPlaying={recordChannelWatch}
@@ -1773,6 +1789,21 @@ function CatalogApp({
             </p>
           </div>
           <div className="settings-section">
+            <h3>再生画面</h3>
+            <label className="setting-row">
+              <span>横画面のアスペクト比（幅 ÷ 高さ） <output>{settings.landscapeAspectRatio.toFixed(1)}</output></span>
+              <input
+                type="range"
+                min={landscapeAspectRatio.min}
+                max={landscapeAspectRatio.max}
+                step={landscapeAspectRatio.step}
+                value={settings.landscapeAspectRatio}
+                onChange={(event) => updateSettings({ landscapeAspectRatio: event.target.valueAsNumber })}
+              />
+            </label>
+            <small className="panel-note">通常の横画面で高さを保ったまま幅を変えます。初期値は2.2です。</small>
+          </div>
+          <div className="settings-section">
             <h3>シアターモード</h3>
             <label className="theater-brightness">
               表示の明るさ <output>{settings.theaterBrightness}%</output>
@@ -1790,7 +1821,7 @@ function CatalogApp({
               />
             </label>
             <p className="panel-note theater-instructions" hidden>
-              再生中の画面右上、設定の右にあるシアターアイコンを押すと、確認なしでページ全体をこの明るさにします。プレーヤーを含む画面全体のタップをガードし、トリプルタップで再生・一時停止を切り替えます。シアターボタンの位置をタップ、または3秒長押しで解除します。
+              再生中の画面右上にあるシアターアイコンを押すと、確認なしでページ全体をこの明るさにします。プレーヤーを含む画面全体のタップをガードし、トリプルタップで再生・一時停止を切り替えます。シアターボタンの位置をタップ、または3秒長押しで解除します。
             </p>
             <p className="panel-note" hidden>
               本体の輝度やSafariのアドレスバーは変更できません。省電力にはコントロールセンターで本体の明るさも下げてください。再生中は端末が許可する場合だけ自動ロックを防止し、一時停止すると端末の設定に従って自動ロックします。画面ロック中やバックグラウンドでの再生には対応しません。

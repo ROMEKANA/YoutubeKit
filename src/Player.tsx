@@ -14,6 +14,7 @@ import { VideoDescription } from "./VideoDescription";
 import { VideoInteractions, YouTubePrivacyConsent } from "./VideoInteractions";
 import { canSeekToTimestamp, loadedVideoId, observedTimestampPosition } from "./timestamps";
 import type { ServerStatus } from "./useCatalog";
+import { appPlayerDimensions } from "./playerLayout";
 
 interface Props {
   videos: Video[];
@@ -33,6 +34,7 @@ interface Props {
   onSaveQueue?: (videoIds: string[]) => void;
   onQueueEdit?: (videos: Video[]) => void;
   videoMaximized?: boolean;
+  landscapeAspectRatio?: number;
   onToggleVideoMaximized?: () => void;
   testMode?: boolean;
   diagnosticSizing?: "auto" | "freeze" | "width";
@@ -76,6 +78,7 @@ export function Player({
   onSaveQueue,
   onQueueEdit,
   videoMaximized = false,
+  landscapeAspectRatio,
   onToggleVideoMaximized,
   testMode = false,
   diagnosticSizing = "auto",
@@ -88,6 +91,10 @@ export function Player({
   const toolbar = useRef<HTMLDivElement>(null);
   const transport = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
+  const frameArea = useRef<HTMLDivElement>(null);
+  const appRatio = useRef(landscapeAspectRatio);
+  const remeasure = useRef<(() => void) | null>(null);
+  const appLayout = landscapeAspectRatio !== undefined;
   const player = useRef<YT.Player | null>(null);
   const playerSizeReady = useRef(false);
   const playerSize = useRef<{ instance: YT.Player; width: number; height: number } | null>(null);
@@ -102,6 +109,11 @@ export function Player({
     onLayoutDiagnostic?.({ event: "setSize", width, height });
   }
 
+  useLayoutEffect(() => {
+    appRatio.current = landscapeAspectRatio;
+    remeasure.current?.();
+  }, [landscapeAspectRatio]);
+
   // 表示領域と操作列の実寸から枠とプレーヤーを変更し、同じiframeで再生を続ける。
   useLayoutEffect(() => {
     if (!active || diagnosticDimensions) return;
@@ -112,6 +124,8 @@ export function Player({
     const probe = viewport.current;
     if (!section || !shell || !top || !bottom || !probe) return;
     const header = document.querySelector<HTMLElement>(".header");
+    const headerRow = header?.querySelector<HTMLElement>(".header-inner");
+    const landscapeViewport = window.matchMedia("(orientation: landscape)");
     let frame = 0;
     let align = true;
     let viewportWidth = window.innerWidth;
@@ -121,14 +135,31 @@ export function Player({
       const safeBottom = parseFloat(getComputedStyle(probe).paddingBottom) || 0;
       const visibleHeight = Math.min(probe.clientHeight, window.visualViewport?.height ?? window.innerHeight);
       const controlsHeight = videoMaximized ? 0 : top.offsetHeight + bottom.offsetHeight + 24;
-      const availableHeight = Math.max(200, visibleHeight - headerHeight - safeTop - safeBottom - 12 - controlsHeight);
-      const width = Math.max(200, Math.floor(diagnosticSizing === "width" ? section.clientWidth : Math.min(section.clientWidth, availableHeight * 16 / 9)));
-      const height = Math.max(200, Math.floor(width * 9 / 16));
+      const landscape = landscapeViewport.matches;
+      // ヘッダーを薄くしても、通常の横画面では従来の再生枠の高さを維持する。
+      const compactedHeight = appLayout && landscape && !videoMaximized && headerRow
+        ? Math.max(0, parseFloat(getComputedStyle(headerRow).getPropertyValue("--header-row-height")) - headerRow.clientHeight) || 0
+        : 0;
+      const availableHeight = Math.max(200, visibleHeight - headerHeight - safeTop - safeBottom - 12 - controlsHeight - compactedHeight);
+      const baseWidth = Math.max(200, Math.floor(diagnosticSizing === "width" ? section.clientWidth : Math.min(section.clientWidth, availableHeight * 16 / 9)));
+      const baseSize = { width: baseWidth, height: Math.max(200, Math.floor(baseWidth * 9 / 16)) };
+      const maximizedArea = appLayout && videoMaximized ? {
+        width: Math.min(section.clientWidth, (window.visualViewport?.width ?? window.innerWidth) - probe.clientWidth),
+        height: visibleHeight - headerHeight - safeTop - safeBottom,
+      } : undefined;
+      const { width, height } = appRatio.current === undefined
+        ? baseSize : appPlayerDimensions(baseSize, appRatio.current, landscape, maximizedArea);
+      if (maximizedArea && frameArea.current) {
+        frameArea.current.style.height = `${Math.max(0, maximizedArea.height)}px`;
+        frameArea.current.scrollLeft = 0;
+      } else {
+        frameArea.current?.style.removeProperty("height");
+      }
       shell.style.width = `${width}px`;
       shell.style.height = `${height}px`;
       if (playerSizeReady.current && player.current) syncPlayerSize(player.current, width, height);
       onLayoutDiagnostic?.({ event: "measure", width, height, availableHeight, limitedBy: diagnosticSizing === "width" || section.clientWidth <= availableHeight * 16 / 9 ? "width" : "height" });
-      if (align) {
+      if (align && !maximizedArea) {
         align = false;
         const target = videoMaximized ? shell : top;
         window.scrollTo({ top: Math.max(0, target.getBoundingClientRect().top + window.scrollY - headerHeight - safeTop - 6), behavior: "instant" });
@@ -145,6 +176,7 @@ export function Player({
       schedule();
     };
     const observer = new ResizeObserver(schedule);
+    remeasure.current = schedule;
     // 固定条件では開始時だけ計算し、回転・操作バー変化への追従を外して比較する。
     if (diagnosticSizing !== "freeze") {
       for (const element of [section, top, bottom, probe, header]) {
@@ -152,15 +184,18 @@ export function Player({
       }
       window.addEventListener("resize", resize);
       window.visualViewport?.addEventListener("resize", resize);
+      if (appLayout) landscapeViewport.addEventListener("change", resize);
     }
     measure();
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      remeasure.current = null;
       window.removeEventListener("resize", resize);
       window.visualViewport?.removeEventListener("resize", resize);
+      if (appLayout) landscapeViewport.removeEventListener("change", resize);
     };
-  }, [active, videoMaximized, diagnosticSizing, !!diagnosticDimensions]);
+  }, [active, videoMaximized, appLayout, diagnosticSizing, !!diagnosticDimensions]);
 
   // 検証用の寸法は生成処理の依存に含めず、表示中の同じプレーヤーに適用する。
   useLayoutEffect(() => {
@@ -913,7 +948,11 @@ export function Player({
           </button>
         )}
       </div>
-      <div className="player-shell" ref={host} />
+      {appLayout ? (
+        <div className="app-player-frame" ref={frameArea}>
+          <div className="player-shell" ref={host} />
+        </div>
+      ) : <div className="player-shell" ref={host} />}
       <div className="player-transport" ref={transport} aria-label="動画の再生操作">
         <button
           className="icon-button player-control-button"
