@@ -1422,15 +1422,13 @@ function CatalogApp({
                       ↓
                     </button>
                   </div>
-                  {!video && (
-                    <button
-                      className="icon-button remove-button"
-                      aria-label={`${id}をキューから削除`}
-                      onClick={() => removeQueueVideo(id)}
-                    >
-                      <Icon name="close" size={17} />
-                    </button>
-                  )}
+                  <button
+                    className="icon-button remove-button"
+                    aria-label={`${video?.title ?? id}をキューから削除`}
+                    onClick={() => removeQueueVideo(id)}
+                  >
+                    <Icon name="close" size={17} />
+                  </button>
                 </li>
               );
             })}
@@ -2055,7 +2053,7 @@ function CatalogApp({
               </>
             )}
             <button disabled={menuVideo.durationSeconds <= 0} onClick={() => setVideoWatched(menuVideo, !menuVideoWatched)}>
-              <Icon name={menuVideoWatched ? "close" : "check"} />
+              <Icon name={menuVideoWatched ? "reset" : "check"} />
               {menuVideoWatched ? "未視聴にする" : "視聴済みとしてマーク"}
             </button>
             <button onClick={() => setVideoHidden(menuVideo.id, !saved.hidden.includes(menuVideo.id))}>
